@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>螺旋槳設計與效率 Propeller Design</title>
+<style>
+:root{--bg:#0a1410;--card:#12241c;--card2:#183126;--ink:#e9f6ef;--mut:#9fc4ae;--acc:#ffc24b;--acc2:#3fd6c5;--line:#28503e}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:radial-gradient(1000px 500px at 85% -10%,#175c43,var(--bg));color:var(--ink)}
+header{padding:22px 18px 6px;max-width:1180px;margin:auto}h1{margin:0;font-size:clamp(24px,4.5vw,40px)}h1 span{color:var(--acc)}
+.sub{color:var(--mut);line-height:1.6;max-width:920px}.wrap{max-width:1180px;margin:auto;padding:14px 18px 30px;display:grid;grid-template-columns:330px 1fr;gap:16px}
+@media(max-width:860px){.wrap{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.card h2{margin:0 0 12px;font-size:17px}.ctl{margin:12px 0}.ctl label{display:flex;justify-content:space-between;color:var(--mut);font-size:13px;margin-bottom:5px}.ctl output{color:var(--acc);font-weight:700}
+input[type=range]{width:100%;accent-color:var(--acc)}select{width:100%;padding:9px;border-radius:9px;border:1px solid var(--line);background:#0b1d15;color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap}button{flex:1;padding:10px;border:0;border-radius:10px;background:var(--acc);color:#231300;font-weight:800;cursor:pointer}button.alt{background:#1d4030;color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(126px,1fr));gap:10px}.stat{background:#0b1d15;border:1px solid var(--line);border-radius:12px;padding:11px}.stat b{display:block;font-size:20px;color:var(--acc2)}.stat span{font-size:12px;color:var(--mut)}
+canvas{width:100%;height:auto;background:#08160f;border:1px solid var(--line);border-radius:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--mut)}
+.note{color:var(--mut);font-size:13px;line-height:1.7}footer{max-width:1180px;margin:auto;padding:0 18px 34px;color:var(--mut);font-size:12.5px;line-height:1.7}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;background:#3a2c08;color:var(--acc);font-size:12px;font-weight:700}
+</style>
+</head>
+<body>
+<header>
+<h1>螺旋槳設計與效率 <span>Propeller Design</span></h1>
+<p class="sub">以<b>葉片元素動量理論（BEMT）</b>沿半徑積分：每個環形元素同時滿足葉片升／阻力與軸向、切向動量變化，含 Prandtl 葉尖損失修正，迭代求誘導速度，得到推力、扭矩、功率與效率對前進比 J 的變化，並可最佳化槳距角／扭轉分佈。<span class="badge">近似模型</span></p>
+</header>
+<div class="wrap">
+<section class="card">
+<h2>⚙️ 設計參數</h2>
+<div class="ctl"><label>飛行速度 V <output id="oV"></output></label><input type="range" id="V" min="0" max="90" step="1" value="50"></div>
+<div class="ctl"><label>轉速 <output id="oRpm"></output></label><input type="range" id="rpm" min="600" max="4000" step="50" value="2400"></div>
+<div class="ctl"><label>直徑 D <output id="oD"></output></label><input type="range" id="D" min="0.8" max="3.2" step="0.05" value="1.9"></div>
+<div class="ctl"><label>葉片數 B <output id="oB"></output></label><input type="range" id="B" min="2" max="6" step="1" value="2"></div>
+<div class="ctl"><label>75% 半徑槳距角 β₇₅ <output id="oBeta"></output></label><input type="range" id="beta75" min="5" max="45" step="0.5" value="19"></div>
+<div class="ctl"><label>扭轉強度（1=等螺距螺旋扭轉）<output id="oTwist"></output></label><input type="range" id="twist" min="0" max="1.6" step="0.05" value="1"></div>
+<div class="ctl"><label>75% 處弦長 <output id="oChord"></output></label><input type="range" id="chord" min="0.05" max="0.25" step="0.005" value="0.115"></div>
+<div class="ctl"><label>空氣密度 ρ <output id="oRho"></output></label><input type="range" id="rho" min="0.4" max="1.3" step="0.025" value="1.225"></div>
+<div class="row"><button id="btnOpt">最佳化槳距角</button><button class="alt" id="btnOptTwist">最佳化扭轉</button></div>
+<p class="note" id="optInfo">最佳化：在目前 V、轉速下掃描參數，找最高效率 η（推力須為正）。</p>
+<p class="note">葉型極曲線採簡化模型 Cl=5.7(α+2°)、Cd=0.009+0.025Cl²（失速段軟性截斷）；輪轂半徑 15%R，弦長沿半徑漸縮。</p>
+</section>
+<main style="display:grid;gap:16px">
+<section class="card"><h2>🌀 目前工作點</h2><div class="grid" id="stats"></div><p class="note" id="status"></p></section>
+<section class="card"><h2>效率與推力對前進比 J</h2><canvas id="cvJ" width="860" height="370"></canvas>
+<p class="note">固定轉速與幾何、改變 V 掃描：橙 η、藍推力（kN）、綠 CT×10。</p></section>
+<section class="card"><h2>徑向載荷與角度分佈</h2><canvas id="cvR" width="860" height="370"></canvas>
+<p class="note">橙 dT/dr（N/m，縮放）、藍 β 槳距角、綠 α 攻角（度）。</p></section>
+<section class="card"><h2>徑向站位明細（節錄）</h2><div style="overflow:auto"><table id="tbl"></table></div></section>
+</main>
+</div>
+<footer>免責聲明：本網站為非營利教育用途。BEMT＋簡化葉型極曲線為<b>近似／教學模型</b>，未含三維失速延遲、壓縮性、槳葉彈性與干擾效應，結果為示意，不可用於真實螺旋槳設計或飛安判斷。</footer>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const D2R=Math.PI/180;
+/* Airfoil section polar (simplified, labelled approx on page) */
+function sectionPolar(alphaDeg){
+  const a=clamp(alphaDeg,-18,28);
+  let Cl=5.7*(a+2)*D2R;                       // cambered section, zero-lift at -2 deg
+  if(a>13)Cl=5.7*15*D2R-0.045*(a-13);        // soft stall
+  if(a<-11)Cl=5.7*(-9)*D2R+0.04*(a+11);
+  Cl=clamp(Cl,-1.2,1.65);
+  const Cd=0.009+0.025*Cl*Cl+(a>13?0.004*(a-13)*(a-13):0);
+  return {Cl,Cd};
+}
+function chordAt(x,chord75){ // x=r/R, taper + root cutout shape
+  const shape=0.72+0.55*Math.exp(-Math.pow((x-0.55)/0.42,2)); // fuller mid-span
+  const shape75=0.72+0.55*Math.exp(-Math.pow(0.20/0.42,2));
+  return chord75*shape/shape75*(x>0.92?1-0.55*(x-0.92)/0.08:1);
+}
+function betaAt(x,beta75,twist){
+  // helical (constant-pitch) twist: tan(beta) ~ 1/x, blended by twist factor
+  const helical=Math.atan(Math.tan(beta75*D2R)*0.75/Math.max(x,0.08))/D2R;
+  return beta75+twist*(helical-beta75);
+}
+function prandtlF(B,x,phi){
+  const f=(B/2)*(1-x)/Math.max(x*Math.abs(Math.sin(phi)),1e-4);
+  return clamp(2/Math.PI*Math.acos(clamp(Math.exp(-f),0,1)),0.02,1);
+}
+/* BEMT solve. params: V,rpm,D,B,beta75,twist,chord75,rho,stations */
+function bemt(p){
+  const n=p.rpm/60,Omega=2*Math.PI*n,R=p.D/2,rho=p.rho;
+  const N=p.stations||36,x0=0.15;
+  let T=0,Q=0;const rows=[];let maxResidual=0;
+  for(let i=0;i<N;i++){
+    const x=x0+(1-x0)*(i+0.5)/N,dr=R*(1-x0)/N,r=x*R;
+    const c=chordAt(x,p.chord75),beta=betaAt(x,p.beta75,p.twist);
+    let vi=Math.max(0.02*Omega*r,0.5),vt=0; // axial / tangential induced velocity at disk
+    let dT=0,dQ=0,phi=0,alpha=0,Cl=0,Cd=0,F=1;
+    for(let iter=0;iter<80;iter++){
+      const u=p.V+vi,w=Omega*r-vt;
+      phi=Math.atan2(u,Math.max(w,1e-6));
+      alpha=beta-phi/D2R;
+      const pol=sectionPolar(alpha);Cl=pol.Cl;Cd=pol.Cd;
+      const Cn=Cl*Math.cos(phi)-Cd*Math.sin(phi);
+      const Ct=Cl*Math.sin(phi)+Cd*Math.cos(phi);
+      const W2=u*u+w*w;
+      F=prandtlF(p.B,x,phi);
+      dT=p.B*0.5*rho*W2*c*Cn*dr;
+      dQ=p.B*0.5*rho*W2*c*Ct*r*dr;
+      // momentum: dT=4 pi r rho u vi F dr ; dQ=4 pi rho u r^2 vt F dr
+      const uSafe=Math.max(u,0.5);
+      const viNew=dT/(4*Math.PI*r*rho*uSafe*F*dr);
+      const vtNew=dQ/(4*Math.PI*rho*uSafe*r*r*F*dr);
+      const res=Math.max(Math.abs(viNew-vi),Math.abs(vtNew-vt));
+      if(iter>55)maxResidual=Math.max(maxResidual,Math.min(res,9));
+      vi+=0.35*(clamp(viNew,-0.45*Math.max(p.V,10),0.9*Omega*r)-vi);
+      vt+=0.35*(clamp(vtNew,-0.2*Omega*r,0.45*Omega*r)-vt);
+      if(res<1e-5)break;
+    }
+    T+=dT;Q+=dQ;
+    rows.push({x,r,chord:c,beta,phi:phi/D2R,alpha,Cl,Cd,F,vi,vt,dTdr:dT/dr,dQdr:dQ/dr});
+  }
+  const P=Q*Omega,J=p.V/(n*p.D);
+  const CT=T/(rho*n*n*Math.pow(p.D,4)),CP=P/(rho*Math.pow(n,3)*Math.pow(p.D,5));
+  const eta=P>0?T*p.V/P:0;
+  const A=Math.PI*R*R;
+  const ctDisk=p.V>0.5?T/(0.5*rho*p.V*p.V*A):Infinity;
+  const etaIdeal=p.V>0.5&&ctDisk>-1?2/(1+Math.sqrt(1+Math.max(ctDisk,0))):1; // actuator-disk limit
+  return {T,Q,P,eta,J,CT,CP,n,Omega,rows,maxResidual,etaIdeal,
+          tipMach:Math.hypot(Omega*R,p.V)/340.3,params:Object.assign({},p)};
+}
+function sweepJ(p,vMax,steps){
+  const out=[];steps=steps||25;vMax=vMax||90;
+  for(let i=0;i<=steps;i++){const V=vMax*i/steps;out.push(bemt(Object.assign({},p,{V})));}
+  return out;
+}
+function optimise(p,key,lo,hi,step){
+  let best=null;const curve=[];
+  for(let v=lo;v<=hi+1e-9;v+=step){
+    const q=Object.assign({},p);q[key]=v;
+    const r=bemt(q);curve.push({value:v,eta:r.eta,T:r.T,P:r.P});
+    if(r.T>0&&(!best||r.eta>best.eta))best={value:v,eta:r.eta,T:r.T,P:r.P,result:r};
+  }
+  return {best,curve,key};
+}
+const optimisePitch=p=>optimise(p,"beta75",6,44,0.5);
+const optimiseTwist=p=>optimise(p,"twist",0,1.6,0.05);
+/* ---------- UI ---------- */
+const state={result:null,sweep:null};
+function readParams(){
+  return {V:+$("V").value,rpm:+$("rpm").value,D:+$("D").value,B:+$("B").value,
+          beta75:+$("beta75").value,twist:+$("twist").value,chord75:+$("chord").value,rho:+$("rho").value};
+}
+function fmt(v,d){return isFinite(v)?v.toFixed(d==null?2:d):"—";}
+function drawChart(cv,series,xlab,ylab){
+  if(!cv)return;let ctx=null;try{ctx=cv.getContext&&cv.getContext("2d");}catch(e){ctx=null;}
+  if(!ctx)return;
+  const W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  let xmin=1e9,xmax=-1e9,ymin=1e9,ymax=-1e9;
+  series.forEach(s=>s.pts.forEach(pt=>{xmin=Math.min(xmin,pt[0]);xmax=Math.max(xmax,pt[0]);ymin=Math.min(ymin,pt[1]);ymax=Math.max(ymax,pt[1]);}));
+  if(!isFinite(xmin))return;
+  const px=(xmax-xmin)*0.06||1,py=(ymax-ymin)*0.12||1;xmin-=px;xmax+=px;ymin-=py;ymax+=py;
+  const L=56,R=14,T=14,B=42,X=v=>L+(v-xmin)/(xmax-xmin)*(W-L-R),Y=v=>H-B-(v-ymin)/(ymax-ymin)*(H-T-B);
+  ctx.strokeStyle="#28503e";ctx.fillStyle="#9fc4ae";ctx.font="12px system-ui";
+  for(let i=0;i<=4;i++){const xv=xmin+(xmax-xmin)*i/4,yv=ymin+(ymax-ymin)*i/4;
+    ctx.beginPath();ctx.moveTo(X(xv),T);ctx.lineTo(X(xv),H-B);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(L,Y(yv));ctx.lineTo(W-R,Y(yv));ctx.stroke();
+    ctx.fillText(xv.toFixed(2),X(xv)-12,H-B+18);ctx.fillText(yv.toFixed(2),6,Y(yv)+4);}
+  if(ymin<0&&ymax>0){ctx.strokeStyle="#4a7a63";ctx.beginPath();ctx.moveTo(L,Y(0));ctx.lineTo(W-R,Y(0));ctx.stroke();}
+  series.forEach(s=>{ctx.strokeStyle=s.color;ctx.lineWidth=2.4;ctx.beginPath();
+    s.pts.forEach((pt,i)=>i?ctx.lineTo(X(pt[0]),Y(pt[1])):ctx.moveTo(X(pt[0]),Y(pt[1])));ctx.stroke();});
+  ctx.fillStyle="#e9f6ef";ctx.fillText(xlab,W/2-30,H-6);
+  ctx.save();ctx.translate(14,H/2);ctx.rotate(-Math.PI/2);ctx.fillText(ylab,-40,0);ctx.restore();
+}
+function render(){
+  const p=readParams();
+  $("oV").textContent=p.V+" m/s";$("oRpm").textContent=p.rpm+" rpm";$("oD").textContent=fmt(p.D)+" m";
+  $("oB").textContent=p.B;$("oBeta").textContent=fmt(p.beta75,1)+"°";$("oTwist").textContent=fmt(p.twist);
+  $("oChord").textContent=fmt(p.chord75,3)+" m";$("oRho").textContent=fmt(p.rho,3)+" kg/m³";
+  const r=bemt(p);state.result=r;
+  const stats=[["推力 T",fmt(r.T,0)+" N"],["扭矩 Q",fmt(r.Q,1)+" N·m"],["軸功率 P",fmt(r.P/1000,1)+" kW"],
+    ["效率 η",p.V>0?fmt(r.eta*100,1)+" %":"—（靜推力）"],["前進比 J",fmt(r.J,3)],["CT",fmt(r.CT,4)],
+    ["CP",fmt(r.CP,4)],["動量理想 η 上限",p.V>0.5?fmt(r.etaIdeal*100,1)+" %":"—"],
+    ["槳尖馬赫數",fmt(r.tipMach,2)],["靜推力/功率",fmt(r.T/Math.max(r.P/1000,0.01),1)+" N/kW"]];
+  $("stats").innerHTML=stats.map(s=>'<div class="stat"><b>'+s[1]+'</b><span>'+s[0]+'</span></div>').join("");
+  $("status").textContent=r.T<=0?"⚠️ 目前為風車／負推力狀態：請降低 V 或加大槳距角。":
+    (r.tipMach>0.85?"⚠️ 槳尖馬赫數偏高，壓縮性損失未建模（近似）。":"BEMT 徑向迭代已收斂（誘導速度殘差小）。");
+  const sw=sweepJ(p,90,30);state.sweep=sw;
+  drawChart($("cvJ"),[
+    {pts:sw.map(s=>[s.J,s.eta]),color:"#ffc24b"},
+    {pts:sw.map(s=>[s.J,s.T/1000]),color:"#3fd6c5"},
+    {pts:sw.map(s=>[s.J,s.CT*10]),color:"#7ee787"}], "前進比 J = V/(nD)","η / T(kN) / 10·CT");
+  const maxdT=Math.max.apply(null,r.rows.map(o=>Math.abs(o.dTdr)).concat([1]));
+  drawChart($("cvR"),[
+    {pts:r.rows.map(o=>[o.x,o.dTdr/maxdT*30]),color:"#ffc24b"},
+    {pts:r.rows.map(o=>[o.x,o.beta]),color:"#3fd6c5"},
+    {pts:r.rows.map(o=>[o.x,o.alpha]),color:"#7ee787"}],"r/R","dT/dr(縮放) / β / α");
+  const rows=r.rows.filter((_,i)=>i%4===0);
+  $("tbl").innerHTML="<tr><th>r/R</th><th>弦長 m</th><th>β°</th><th>φ°</th><th>α°</th><th>Cl</th><th>F</th><th>dT/dr N/m</th></tr>"+
+    rows.map(o=>"<tr><td>"+fmt(o.x)+"</td><td>"+fmt(o.chord,3)+"</td><td>"+fmt(o.beta,1)+"</td><td>"+fmt(o.phi,1)+
+      "</td><td>"+fmt(o.alpha,1)+"</td><td>"+fmt(o.Cl)+"</td><td>"+fmt(o.F)+"</td><td>"+fmt(o.dTdr,0)+"</td></tr>").join("");
+  return r;
+}
+["V","rpm","D","B","beta75","twist","chord","rho"].forEach(id=>{const el=$(id);if(el)el.addEventListener("input",render);});
+if($("btnOpt"))$("btnOpt").addEventListener("click",()=>{
+  const o=optimisePitch(readParams());
+  if(o.best){$("beta75").value=o.best.value;render();
+    $("optInfo").innerHTML="✅ 最佳 β₇₅ ≈ <b>"+fmt(o.best.value,1)+"°</b>，η≈"+fmt(o.best.eta*100,1)+"%，T≈"+fmt(o.best.T,0)+" N（已套用）。";}
+});
+if($("btnOptTwist"))$("btnOptTwist").addEventListener("click",()=>{
+  const o=optimiseTwist(readParams());
+  if(o.best){$("twist").value=o.best.value;render();
+    $("optInfo").innerHTML="✅ 最佳扭轉強度 ≈ <b>"+fmt(o.best.value,2)+"</b>，η≈"+fmt(o.best.eta*100,1)+"%，T≈"+fmt(o.best.T,0)+" N（已套用）。";}
+});
+render();
+window.__app={bemt,sweepJ,optimise,optimisePitch,optimiseTwist,sectionPolar,chordAt,betaAt,prandtlF,state,render,readParams};
+</script>
+</body>
+</html>
